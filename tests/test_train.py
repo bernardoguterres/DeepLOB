@@ -16,10 +16,10 @@ import torch.nn as nn
 
 from deeplob.model import DeepLOB
 from deeplob.train import (
+    EpochResult,
     _append_jsonl_log,
     _reconstruct_no_improve,
     _resume_or_start,
-    EpochResult,
     train,
     train_one_epoch,
 )
@@ -355,7 +355,7 @@ def test_resume_or_start_resumes_from_existing_checkpoint(tmp_path):
 
     resume = _resume_or_start(ckpt_path, log_path, fresh_model, fresh_optimizer, k=1, patience=10)
 
-    assert resume.start_epoch == 4, f"Expected start_epoch=4 (resumed_epoch+1), got {resume.start_epoch}"
+    assert resume.start_epoch == 4, f"Expected start_epoch=4, got {resume.start_epoch}"
     assert resume.best_val_f1 == pytest.approx(0.70)
     assert resume.best_epoch == 3
     assert resume.no_improve == 0, "Best epoch is the last logged epoch → no_improve must be 0"
@@ -424,9 +424,9 @@ training:
 
     log_path = Path(output_dir) / "training_log_k1.jsonl"
     lines = log_path.read_text().strip().split("\n")
-    assert len(lines) == 2, (
-        f"Expected exactly 2 epochs before early stopping (patience=1), got {len(lines)}"
-    )
+    assert (
+        len(lines) == 2
+    ), f"Expected exactly 2 epochs before early stopping (patience=1), got {len(lines)}"
 
 
 # ---------------------------------------------------------------------------
@@ -472,8 +472,6 @@ def test_load_checkpoint_raises_runtimeerror_on_corrupt_file(tmp_path):
     ckpt_path = tmp_path / "corrupt.pt"
     ckpt_path.write_bytes(b"not a real checkpoint")
 
-    with patch(
-        "deeplob.utils.torch.load", side_effect=RuntimeError("PytorchStreamReader failed")
-    ):
+    with patch("deeplob.utils.torch.load", side_effect=RuntimeError("PytorchStreamReader failed")):
         with pytest.raises(RuntimeError, match="Failed to load checkpoint"):
             load_checkpoint(str(ckpt_path), model, optimizer)
