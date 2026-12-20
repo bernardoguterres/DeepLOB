@@ -1,6 +1,6 @@
 # DeepLOB
 
-PyTorch reimplementation of [DeepLOB: Deep Convolutional Neural Networks for Limit Order Books](https://arxiv.org/abs/1902.09450) (Zhang, Zohren & Roberts, 2019) — mid-price movement classification from limit order book snapshots using a CNN + Inception + LSTM architecture on the FI-2010 benchmark.
+PyTorch reimplementation of [DeepLOB: Deep Convolutional Neural Networks for Limit Order Books](https://arxiv.org/abs/1808.03668) (Zhang, Zohren & Roberts, 2019) — mid-price movement classification from limit order book snapshots using a CNN + Inception + LSTM architecture on the FI-2010 benchmark.
 
 ![CI](https://github.com/bernardoguterres/DeepLOB/actions/workflows/ci.yml/badge.svg)
 
@@ -8,17 +8,17 @@ PyTorch reimplementation of [DeepLOB: Deep Convolutional Neural Networks for Lim
 
 ## Results
 
-| k  | Paper (Zhang et al. 2019) | Ours   | Δ       |
-|----|--------------------------|--------|---------|
-| 1  | 0.67                     | 0.7401 | +10.5%  |
-| 2  | 0.71                     | 0.6495 | −8.5%   |
-| 3  | 0.75                     | 0.7298 | −2.7%   |
-| 5  | 0.78                     | 0.7811 | +0.1%   |
-| 10 | 0.83                     | 0.7565 | −8.9%   |
+| k (this repo) | Events ahead | Paper, Setup 2 (F1) | Ours (macro F1) |
+|----------------|--------------|---------------------|-----------------|
+| 1              | 10           | 0.8340              | 0.7401          |
+| 2              | 20           | 0.7282              | 0.6495          |
+| 3              | 30           | not reported        | 0.7298          |
+| 5              | 50           | 0.8035              | 0.7811          |
+| 10             | 100          | not reported        | 0.7565          |
 
-Metric: macro F1. Dataset: FI-2010, day-based 7/3 split.
+Dataset: FI-2010, day-based 7/3 split (the paper's "Setup 2"). The FI-2010 label columns `k ∈ {1, 2, 3, 5, 10}` used here correspond to the horizons of 10, 20, 30, 50 and 100 events that Zhang et al. report as `k = 10, 20, 50` in Table II; the paper gives no Setup 2 figure for 30 or 100 events.
 
-k=2 and k=10 fall ~8–9% short of the paper. Both horizons show strong stationary-class F1 (≥0.83) but weaker minority-class F1 — weighted F1 for k=2 is 0.73 and for k=10 is 0.76, indicating the gap is driven by class imbalance at mid-range horizons rather than overall model failure.
+This reimplementation is below the paper at all three comparable horizons (by 0.02–0.09 F1). The comparison is approximate: the paper does not state which F1 average it reports.
 
 ---
 
@@ -109,7 +109,7 @@ python -m deeplob.ablation --config configs/default.yaml --k 10
 python -m deeplob.explain --config configs/default.yaml --k 10 --method ig
 ```
 
-### 8. Serve predictions (AlphaLive integration)
+### 8. Serve predictions
 
 ```bash
 python deeplob/serve.py --k 10 --checkpoint_dir outputs/ --port 8001
@@ -139,7 +139,7 @@ pytest tests/ -v --cov=deeplob
 
 ## Inference Server
 
-`deeplob/serve.py` is a single-file [FastAPI](https://fastapi.tiangolo.com) + [uvicorn](https://www.uvicorn.org) server designed for integration with [AlphaLive](https://github.com/bernardoguterres/AlphaLive).
+`deeplob/serve.py` is a single-file [FastAPI](https://fastapi.tiangolo.com) + [uvicorn](https://www.uvicorn.org) server that exposes the trained model over HTTP.
 
 ### Endpoints
 
@@ -174,14 +174,12 @@ Features must be in FI-2010 column order: `ask_price_L1, ask_vol_L1, ask_price_L
 
 **Design notes:**
 - Hidden size is inferred from the checkpoint weight shapes — no flag required and works for any `k`.
-- A single 40-feature snapshot is tiled 100× to fill the temporal window the model expects. This is appropriate for AlphaLive's use case (no rolling LOB buffer available on Alpaca free tier; the filter fails open when no L2 data is present).
+- A single 40-feature snapshot is tiled 100× to fill the temporal window the model expects. This is a simplification for callers that have no rolling LOB buffer; it is not how the model was trained or evaluated.
 - Latency logged on every request. Typical: < 5 ms on CPU, < 2 ms on MPS/CUDA.
 
-### AlphaLive integration
+### AlphaLive integration (removed)
 
-AlphaLive queries this server before placing any order. The `DeepLOBClient` (in `alphalive/services/deeplob_client.py`) runs concurrently with the AlphaSignal sentiment filter via `asyncio.gather`. Execution is allowed only if the predicted direction matches the strategy's intended direction **and** confidence ≥ threshold (default 0.6). Either filter fails open on timeout or connection error — the server being down never blocks a trade.
-
-Configure in AlphaLive via env vars: `DEEPLOB_URL`, `DEEPLOB_CONFIDENCE_THRESHOLD`, `DEEPLOB_TIMEOUT_SECONDS`, `DEEPLOB_ENABLED`.
+An earlier version of [AlphaLive](https://github.com/bernardoguterres/AlphaLive) called this server as a pre-execution filter. That integration has since been removed from AlphaLive; the server here is standalone.
 
 ---
 
@@ -189,7 +187,7 @@ Configure in AlphaLive via env vars: `DEEPLOB_URL`, `DEEPLOB_CONFIDENCE_THRESHOL
 
 **FI-2010** is a public limit order book dataset covering 10 trading days across 5 Finnish stocks (Nokia, WRT1V, KESBV, OUT1V, WRTBV) sampled from Nasdaq Nordic between June and October 2010. Each row is a LOB event: 40 features encoding 10 price-volume pairs across 5 bid and 5 ask levels. Five prediction horizons (k = 1, 2, 3, 5, 10 events ahead) are provided as integer labels derived from the direction of mid-price movement — 0 = down, 1 = stationary, 2 = up.
 
-The train/test split follows a strict day boundary: the first 7 days form the training set, the final 3 days the test set. The split index is the exact cumulative event count at the end of day 7 — never a random index, never shuffled. `StandardScaler` is fit on the training events only; the test set is transformed using those parameters but contributes nothing to scale computation. This mirrors the walk-forward discipline in [AlphaLab](https://github.com/bernardo-guterres/AlphaLab): future data never touches the training distribution in any form.
+The train/test split follows a strict day boundary: the first 7 days form the training set, the final 3 days the test set. The split index is the exact cumulative event count at the end of day 7 — never a random index, never shuffled. `StandardScaler` is fit on the training events only; the test set is transformed using those parameters but contributes nothing to scale computation. This mirrors the walk-forward discipline in [AlphaLab](https://github.com/bernardoguterres/AlphaLab): future data never touches the training distribution in any form.
 
 Windowing applies a 100-event sliding window to the normalised sequences. Each sample is `X[i : i+100]` with label `y[i+99]` — the mid-price movement classification at the final event in the window. No label ever references an index beyond the window end. Temporal order is preserved throughout; `DataLoader` shuffles the training windows across batches, not across time.
 
@@ -197,7 +195,7 @@ Windowing applies a 100-event sliding window to the normalised sequences. Each s
 
 ## Architecture Rationale
 
-The first convolutional kernel has shape (1×2) with stride (1×2). Structurally, this pairs each price column with its adjacent volume column at the same LOB level — the input layout is `ask_price_1, ask_vol_1, ask_price_2, ask_vol_2, …`, and the kernel enforces the price-volume relationship rather than hoping the network discovers it. The same intuition underpins hand-crafted features in [AlphaLab](https://github.com/bernardo-guterres/AlphaLab) — price and volume are paired signals — encoded here directly into the architecture rather than as a preprocessing step.
+The first convolutional kernel has shape (1×2) with stride (1×2). Structurally, this pairs each price column with its adjacent volume column at the same LOB level — the input layout is `ask_price_1, ask_vol_1, ask_price_2, ask_vol_2, …`, and the kernel enforces the price-volume relationship rather than hoping the network discovers it. The same intuition underpins hand-crafted features in [AlphaLab](https://github.com/bernardoguterres/AlphaLab) — price and volume are paired signals — encoded here directly into the architecture rather than as a preprocessing step.
 
 A single temporal kernel commits to one timescale of LOB dynamics. The Inception module runs three parallel branches with kernel sizes 3×1, 5×1, and max-pooling, then concatenates their 64-channel outputs into 192 channels. The model learns which timescales are informative per horizon without the researcher making that choice. At longer horizons (k=10), slow-moving order flow patterns tend to dominate over tick-level noise; at k=1, the reverse holds. Fixing a single kernel size would force a tradeoff that varies across horizons.
 
